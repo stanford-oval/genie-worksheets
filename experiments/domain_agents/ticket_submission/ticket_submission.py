@@ -4,9 +4,8 @@ from uuid import uuid4
 
 from suql.agent import postprocess_suql
 
-from worksheets.agent.agent import Agent
-from worksheets.interface_utils import conversation_loop
-from worksheets.knowledge.parser import SUQLKnowledgeBase, SUQLParser
+from worksheets import AgentBuilder, Config, SUQLKnowledgeBase, conversation_loop
+from worksheets.knowledge.parser import SUQLParser
 
 
 # Define your APIs
@@ -86,47 +85,44 @@ def join_waitlist_service(
 current_dir = os.path.dirname(os.path.realpath(__file__))
 prompt_dir = os.path.join(current_dir, "prompts")
 
-# Define Knowledge Base
-suql_knowledge = SUQLKnowledgeBase(
-    llm_model_name="azure/gpt-4o",
-    tables_with_primary_keys={},
-    database_name="services_assistant",
-    embedding_server_address="http://127.0.0.1:8509",
-    source_file_mapping={
-        "services_general_info": os.path.join(current_dir, "services_general_info.txt")
-    },
-    postprocessing_fn=postprocess_suql,
-    result_postprocessing_fn=None,
-    api_base="https://ovaloairesourceworksheet.openai.azure.com/",
-    api_version="2024-08-01-preview",
-)
+config = Config.load_from_yaml(os.path.join(current_dir, "config.yaml"))
 
-# Define the SUQL Parser
-suql_parser = SUQLParser(
-    llm_model_name="gpt-4o",
-    knowledge=suql_knowledge,
-)
-
-# Define the agent
-ticket_submission_bot = Agent(
-    botname="TicketSubmissionBot",
-    description="You an assistant for Stanford student services. You can help the student with their questions and generate a help ticket if needed.",
-    prompt_dir=prompt_dir,
-    starting_prompt="""Hello! I'm ServiceBot. I'm here to help you answer you questions and **generate a help ticket**.
+# Define the agent (knowledge base + SUQL parser are configured on the builder)
+agent_builder = (
+    AgentBuilder(
+        name="TicketSubmissionBot",
+        description="You an assistant for Stanford student services. You can help the student with their questions and generate a help ticket if needed.",
+        starting_prompt="""Hello! I'm ServiceBot. I'm here to help you answer you questions and **generate a help ticket**.
 
 I have the following capabilities:
 - Troubleshooting Student Enrollment Issues, such as changing course or joining waitlist 
 - Issues with Leave of Absence
 - Problems with Test submitting scores or missing credits
 """,
-    args={},
-    api=[submit_api, change_course_service, join_waitlist_service],
-    knowledge_base=suql_knowledge,
-    knowledge_parser=suql_parser,
-).load_from_gsheet(
-    gsheet_id="1aNAG5xh1F_6EmtUAYTmoOBlJBdnpl7lgiZ9YhIW8UxA",
+    )
+    .add_api(submit_api, "Submit a help ticket")
+    .add_api(change_course_service, "Request a course change")
+    .add_api(join_waitlist_service, "Request to join a course waitlist")
+    .with_knowledge_base(
+        SUQLKnowledgeBase,
+        tables_with_primary_keys={},
+        database_name="services_assistant",
+        embedding_server_address="http://127.0.0.1:8509",
+        source_file_mapping={
+            "services_general_info": os.path.join(
+                current_dir, "services_general_info.txt"
+            )
+        },
+        postprocessing_fn=postprocess_suql,
+        result_postprocessing_fn=None,
+    )
+    # No examples/instructions/schema files exist for this domain; pass empty
+    # lists so SUQLParser.parse() does not fail on None.
+    .with_parser(SUQLParser, examples=[], instructions=[], table_schema="")
+    .with_gsheet_specification("1aNAG5xh1F_6EmtUAYTmoOBlJBdnpl7lgiZ9YhIW8UxA")
 )
 
 if __name__ == "__main__":
     # Run the conversation loop
-    asyncio.run(conversation_loop(ticket_submission_bot, "ticket_submission_bot.json"))
+    ticket_submission_bot = agent_builder.build(config)
+    asyncio.run(conversation_loop(ticket_submission_bot))

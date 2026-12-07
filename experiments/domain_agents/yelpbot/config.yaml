@@ -1,0 +1,13 @@
+validate_response: false
+
+semantic_parser:
+    model_name: "azure/gpt-4o"
+
+response_generator:
+    model_name: "azure/gpt-4o"
+
+knowledge_parser:
+    model_name: "azure/gpt-4o"
+
+knowledge_base:
+    model_name: "azure/gpt-4o"
