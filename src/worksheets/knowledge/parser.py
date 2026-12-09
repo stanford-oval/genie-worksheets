@@ -4,7 +4,7 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
-from typing import List, Optional, TYPE_CHECKING
+from typing import Callable, List, Optional, TYPE_CHECKING
 
 import pandas as pd
 import requests
@@ -112,12 +112,17 @@ class SUQLParser(BaseSUQLParser):
         examples: Optional[List[str]] = None,
         instructions: Optional[List[str]] = None,
         table_schema: Optional[str] = None,
+        knowledge: Optional[SUQLKnowledgeBase] = None,
+        prompt_selector: Optional[Callable] = None,
         **kwargs,
     ):
         super().__init__(model_config=model_config, **kwargs)
 
+        # AgentBuilder.build() always passes the knowledge base
+        self.knowledge = knowledge
+
         # Selector for the prompt to use for the queries
-        self.prompt_selector = kwargs.get("prompt_selector", None)
+        self.prompt_selector = prompt_selector
 
         self.example_path = example_path
         self.instruction_path = instruction_path

@@ -8,10 +8,9 @@ from uuid import uuid4
 from loguru import logger
 from suql.agent import postprocess_suql
 
-from worksheets.agent.agent import Agent
-from worksheets.interface_utils import conversation_loop
-from worksheets.knowledge.parser import SUQLKnowledgeBase, SUQLParser
-from worksheets.llm_utils import num_tokens_from_string
+from worksheets import AgentBuilder, Config, SUQLKnowledgeBase, conversation_loop
+from worksheets.knowledge.parser import SUQLParser
+from worksheets.utils.llm import num_tokens_from_string
 
 # Define your APIs
 
@@ -153,40 +152,38 @@ def clean_up_response_restaurant(
     return final_res
 
 
-suql_knowledge = SUQLKnowledgeBase(
-    llm_model_name="azure/gpt-4o",
-    tables_with_primary_keys={"restaurants": "_id"},
-    database_name="restaurants",
-    embedding_server_address="http://127.0.0.1:8509",
-    source_file_mapping={
-        "yelp_general_info": os.path.join(current_dir, "yelp_general_info.txt")
-    },
-    postprocessing_fn=postprocess_suql,
-    result_postprocessing_fn=clean_up_response_restaurant,
-    api_base="https://ovaloairesourceworksheet.openai.azure.com/",
-    api_version="2024-08-01-preview",
-)
+config = Config.load_from_yaml(os.path.join(current_dir, "config.yaml"))
 
-# Define the SUQL React Parser
-suql_parser = SUQLParser(
-    llm_model_name="gpt-4o",
-)
-
-# Define the agent
-yelpbot = Agent(
-    botname="YelpBot",
-    description="You an assistant at Yelp and help users with all their queries related to booking a restaurant. You can search for restaurants, ask me anything about the restaurant and book a table.",
-    prompt_dir=prompt_dir,
-    starting_prompt="""Hello! I'm YelpBot. I'm here to help you find and book restaurants in four bay area cities **San Francisco, Palo Alto, Sunnyvale, and Cupertino**. What would you like to do?""",
-    args={},
-    api=[book_restaurant_yelp],
-    knowledge_base=suql_knowledge,
-    knowledge_parser=suql_parser,
-).load_from_gsheet(
-    gsheet_id="1pCAMsK4xh5QbYD9aPUG66iMOdOJt-xJRVZqZyl23TgI",
+# Define the agent (knowledge base + SUQL parser are configured on the builder)
+agent_builder = (
+    AgentBuilder(
+        name="YelpBot",
+        description="You an assistant at Yelp and help users with all their queries related to booking a restaurant. You can search for restaurants, ask me anything about the restaurant and book a table.",
+        starting_prompt="""Hello! I'm YelpBot. I'm here to help you find and book restaurants in four bay area cities **San Francisco, Palo Alto, Sunnyvale, and Cupertino**. What would you like to do?""",
+    )
+    .add_api(book_restaurant_yelp, "Book a table at a restaurant")
+    .with_knowledge_base(
+        SUQLKnowledgeBase,
+        tables_with_primary_keys={"restaurants": "_id"},
+        database_name="restaurants",
+        embedding_server_address="http://127.0.0.1:8509",
+        source_file_mapping={
+            "yelp_general_info": os.path.join(current_dir, "yelp_general_info.txt")
+        },
+        postprocessing_fn=postprocess_suql,
+        result_postprocessing_fn=clean_up_response_restaurant,
+    )
+    .with_parser(
+        SUQLParser,
+        example_path=os.path.join(current_dir, "examples.txt"),
+        instruction_path=os.path.join(current_dir, "instructions.txt"),
+        table_schema_path=os.path.join(current_dir, "table_schema.txt"),
+    )
+    .with_gsheet_specification("1pCAMsK4xh5QbYD9aPUG66iMOdOJt-xJRVZqZyl23TgI")
 )
 
 
 if __name__ == "__main__":
     # Run the conversation loop
-    asyncio.run(conversation_loop(yelpbot, "yelp_bot.json"))
+    yelpbot = agent_builder.build(config)
+    asyncio.run(conversation_loop(yelpbot))

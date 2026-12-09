@@ -4,25 +4,16 @@ import random
 import sys
 
 import chainlit as cl
-import yaml
 from loguru import logger
 
-from worksheets.agent.agent import Agent
-from worksheets.agent.chainlit import generate_next_turn_cl
-from worksheets.annotation_utils import get_agent_action_schemas, get_context_schema
-from worksheets.components import CurrentDialogueTurn
+from worksheets.agent.chainlit import ChainlitAgent
+from worksheets.core.dialogue import CurrentDialogueTurn
+from worksheets.utils.annotation import get_agent_action_schemas, get_context_schema
 
 current_dir = os.path.dirname(os.path.realpath(__file__))
 sys.path.append(os.path.join(current_dir, "..", ".."))
 
-from ticket_submission.ticket_submission import (
-    change_course_service,
-    join_waitlist_service,
-    prompt_dir,
-    submit_api,
-    suql_knowledge,
-    suql_parser,
-)
+from ticket_submission.ticket_submission import agent_builder, config
 
 current_dir = os.path.dirname(os.path.realpath(__file__))
 logger.remove()
@@ -31,10 +22,6 @@ logger.add(
     os.path.join(current_dir, "..", "user_logs_servicenow", "user_logs.log"),
     rotation="1 day",
 )
-
-with open("model_config.yaml", "r") as f:
-    model_config = yaml.safe_load(f)
-
 
 # yelp bot
 unhappy_paths = [
@@ -72,27 +59,7 @@ def convert_to_json(dialogue: list[CurrentDialogueTurn]):
 
 @cl.on_chat_start
 async def initialize():
-    cl.user_session.set(
-        "bot",
-        Agent(
-            botname="TicketSubmissionBot",
-            description="You an assistant for Stanford student services. You can help the student with their questions and generate a help ticket if needed.",
-            prompt_dir=prompt_dir,
-            starting_prompt="""Hello! I'm ServiceBot. I'm here to help you answer you questions and **generate a help ticket**.
-
-I have the following capabilities:
-- Troubleshooting Student Enrollment Issues, such as changing course or joining waitlist 
-- Issues with Leave of Absence
-- Problems with Test submitting scores or missing credits
-""",
-            args={"model": model_config},
-            api=[submit_api, change_course_service, join_waitlist_service],
-            knowledge_base=suql_knowledge,
-            knowledge_parser=suql_parser,
-        ).load_from_gsheet(
-            gsheet_id="1aNAG5xh1F_6EmtUAYTmoOBlJBdnpl7lgiZ9YhIW8UxA",
-        ),
-    )
+    cl.user_session.set("bot", agent_builder.build(config, ChainlitAgent))
 
     user_id = cl.user_session.get("id")
     logger.info(f"Chat started for user {user_id}")
@@ -116,7 +83,7 @@ I have the following capabilities:
 @cl.on_message
 async def get_user_message(message):
     bot = cl.user_session.get("bot")
-    await generate_next_turn_cl(message.content, bot)
+    await bot.generate_next_turn(message.content)
 
     cl.user_session.set("bot", bot)
 
